@@ -115,6 +115,23 @@ h3{margin:22px 0 10px;font-size:16px;color:var(--mut);font-weight:600}
 .nc{background:var(--card);border:1px solid var(--line);border-radius:var(--r);padding:12px;cursor:pointer;min-width:0}
 .nc img{width:100%;height:150px;object-fit:contain;background:#fff;border-radius:8px;margin-bottom:8px}
 .nc .note{-webkit-line-clamp:6}
+.vt{display:flex;border:1px solid var(--line);border-radius:10px;overflow:hidden}
+.vt button{border:0;background:var(--card);padding:8px 12px;font-size:14px;font-weight:600}
+.vt button.on{background:var(--g2);color:#fff}
+.board{display:flex;gap:12px;overflow-x:auto;align-items:flex-start;padding-bottom:10px;-webkit-overflow-scrolling:touch}
+.bcol{flex:0 0 290px;background:#171a20;border:2px solid var(--line);border-radius:14px;padding:10px;display:flex;flex-direction:column;gap:10px;min-height:260px;transition:border-color .12s,background .12s}
+@media (min-width:1100px){.bcol{flex:1 1 0;min-width:230px}}
+.bcol h4{margin:0 2px 2px;display:flex;justify-content:space-between;align-items:center;font-size:15px}
+.bcol h4 small{color:var(--mut);font-weight:600}
+.bcol.over{border-color:var(--g);background:#122319}
+.bcol.done{border-style:dashed}
+.bcol .dz{color:var(--mut);text-align:center;font-size:13.5px;padding:18px 6px;border:1px dashed var(--line);border-radius:10px}
+.bcard{user-select:none;-webkit-user-select:none;-webkit-touch-callout:none;padding-right:44px}
+.bcard .thumb{width:56px;height:56px}
+.handle{position:absolute;top:6px;right:6px;width:36px;height:36px;display:flex;align-items:center;justify-content:center;color:var(--mut);font-size:20px;touch-action:none;cursor:grab;border-radius:8px;background:var(--card2)}
+.dragging{opacity:.25}
+.ghost{position:fixed;pointer-events:none;z-index:40;transform:rotate(2deg) scale(1.02);box-shadow:0 12px 34px rgba(0,0,0,.65);opacity:.96;margin:0}
+.slot{height:6px;border-radius:3px;background:var(--g);flex:none}
 #toast{position:fixed;left:50%;bottom:86px;transform:translateX(-50%);background:#F3F4F6;color:#111;padding:10px 16px;border-radius:10px;font-weight:600;z-index:50;display:none;max-width:90%;text-align:center}
 </style>
 </head>
@@ -294,14 +311,16 @@ function editPlan(p, preset) {
   });
 }
 const prioRank = {high: 0, norm: 1, low: 2}, statRank = {printing: 0, todo: 1, idea: 2};
+let planView = (() => { try { return localStorage.getItem('planView') || 'board'; } catch (e) { return 'board'; } })();
+const sortBoard = a => a.slice().sort((x, y) => (x.order ?? 1e12) - (y.order ?? 1e12) || (prioRank[x.prio] ?? 1) - (prioRank[y.prio] ?? 1) || (x.due || '9999').localeCompare(y.due || '9999') || (x.created || 0) - (y.created || 0));
 const sortPlans = a => a.slice().sort((x, y) => (statRank[x.status] ?? 1) - (statRank[y.status] ?? 1) || (prioRank[x.prio] ?? 1) - (prioRank[y.prio] ?? 1) || (x.due || '9999').localeCompare(y.due || '9999') || (x.created || 0) - (y.created || 0));
-function planCard(p) {
+function planCard(p, board) {
   const [si, sl] = STATUS[p.status] || STATUS.todo, f = find('filaments', p.filamentId), q = num(p.qty) || 1;
   const overdue = p.due && p.due < today();
   const next = p.status === 'idea' ? `<button class="btn sm" data-a="planSet" data-id="${p.id}" data-v="todo">🕒 Do kolejki</button>`
     : p.status === 'todo' ? `<button class="btn sm pri" data-a="planSet" data-id="${p.id}" data-v="printing">🖨 Start druku</button>`
     : `<button class="btn sm pri" data-a="finish" data-id="${p.id}">✅ Wydrukowane</button>`;
-  return `<div class="card ${p.prio === 'high' ? 'prio-high' : p.prio === 'low' ? 'prio-low' : ''}">
+  return `<div class="card ${board ? 'bcard' : ''} ${p.prio === 'high' ? 'prio-high' : p.prio === 'low' ? 'prio-low' : ''}" data-pid="${p.id}">${board ? '<div class="handle" title="Przeciągnij">⠿</div>' : ''}
     ${p.photo ? `<img class="thumb" src="${p.photo}" data-a="editPlan" data-id="${p.id}">` : ''}
     <div class="cb"><div class="ct" data-a="editPlan" data-id="${p.id}">${esc(p.name)}${q > 1 ? ` <span style="color:var(--mut)">×${q}</span>` : ''}</div>
     <div class="meta"><span class="badge b-${p.status}">${si} ${sl}</span><span>${esc(p.cat || '')}</span>
@@ -735,8 +754,26 @@ const VIEWS = {
     ${sh.length ? `<h3>⚠️ Braki</h3><div class="list">${sh.slice(0, 6).map(shortRow).join('')}</div>` : ''}`;
   }},
   plans: {
-    head() { const c = s => S.plans.filter(p => p.status === s).length; return `<h1>📋 Plany druku<span class="sp"></span><button class="btn pri" data-a="newPlan">➕ Nowy plan</button></h1><div class="chips">${chip('all', 'Wszystkie', S.plans.length)}${chip('printing', '🖨 W trakcie', c('printing'))}${chip('todo', '🕒 Do druku', c('todo'))}${chip('idea', '💡 Pomysły', c('idea'))}</div>${searchBox('Szukaj w planach')}`; },
-    list() { const l = sortPlans(S.plans.filter(p => (sub.plans === 'all' || p.status === sub.plans) && match(p, 'name', 'note', 'cat'))); if (!l.length) return empty(S.plans.length ? 'Nic tu nie ma' : 'Brak planów. Dodaj pierwszy: ➕ Nowy plan<br><br>Możesz też w MakerWorld kliknąć „Udostępnij → Moja Drukarnia”.'); const tot = l.reduce((a, p) => a + num(p.timeMin) * (num(p.qty) || 1), 0), g = l.reduce((a, p) => a + num(p.grams) * (num(p.qty) || 1), 0); return (tot || g ? `<div class="sum"><span>Razem: <b>${l.length}</b> planów</span>${tot ? `<span>⏱ <b>${fmtTime(tot)}</b> druku</span>` : ''}${g ? `<span>⚖ <b>${gr(g)}</b> filamentu</span>` : ''}</div>` : '') + `<div class="grid">${l.map(planCard).join('')}</div>`; }
+    head() {
+      const c = s => S.plans.filter(p => p.status === s).length;
+      const vt = `<div class="vt"><button class="${planView === 'board' ? 'on' : ''}" data-a="pview" data-v="board">▦ Tablica</button><button class="${planView === 'list' ? 'on' : ''}" data-a="pview" data-v="list">☰ Lista</button></div>`;
+      return `<h1>📋 Plany druku<span class="sp"></span>${vt}<button class="btn pri" data-a="newPlan">➕ Nowy plan</button></h1>` +
+        (planView === 'list' ? `<div class="chips">${chip('all', 'Wszystkie', S.plans.length)}${chip('printing', '🖨 W trakcie', c('printing'))}${chip('todo', '🕒 Do druku', c('todo'))}${chip('idea', '💡 Pomysły', c('idea'))}</div>` : `<div class="hint" style="margin:0 0 10px">Przeciągnij kartę za ⠿ (albo przytrzymaj ją) i upuść w innej kolumnie. Upuszczenie w „✅ Wydrukowane” zapisze wydruk w historii.</div>`) +
+        searchBox('Szukaj w planach');
+    },
+    list() {
+      const base = S.plans.filter(p => match(p, 'name', 'note', 'cat'));
+      if (planView === 'board') {
+        const m = today().slice(0, 7), doneM = S.history.filter(h => monthKey(h.date) === m && h.ok).length;
+        const col = (st, icon, label) => { const l = sortBoard(base.filter(p => p.status === st)); const t = l.reduce((a, p) => a + num(p.timeMin) * (num(p.qty) || 1), 0);
+          return `<div class="bcol" data-st="${st}"><h4><span>${icon} ${label} <small>${l.length}</small></span><small>${t ? '⏱ ' + fmtTime(t) : ''}</small></h4>${l.map(p => planCard(p, true)).join('') || '<div class="dz">Upuść tutaj</div>'}</div>`; };
+        return `<div class="board">${col('idea', '💡', 'Pomysły')}${col('todo', '🕒', 'Do druku')}${col('printing', '🖨', 'W trakcie')}<div class="bcol done" data-st="done"><h4><span>✅ Wydrukowane</span><small>${doneM} w tym mies.</small></h4><div class="dz">Upuść tutaj kartę po wydrukowaniu – otworzy się zapis do historii</div><button class="btn sm" data-a="go" data-t="history" data-v="all">Zobacz historię →</button></div></div>`;
+      }
+      const l = sortPlans(base.filter(p => sub.plans === 'all' || p.status === sub.plans));
+      if (!l.length) return empty(S.plans.length ? 'Nic tu nie ma' : 'Brak planów. Dodaj pierwszy: ➕ Nowy plan<br><br>Możesz też w MakerWorld kliknąć „Udostępnij → Moja Drukarnia”.');
+      const tot = l.reduce((a, p) => a + num(p.timeMin) * (num(p.qty) || 1), 0), g = l.reduce((a, p) => a + num(p.grams) * (num(p.qty) || 1), 0);
+      return (tot || g ? `<div class="sum"><span>Razem: <b>${l.length}</b> planów</span>${tot ? `<span>⏱ <b>${fmtTime(tot)}</b> druku</span>` : ''}${g ? `<span>⚖ <b>${gr(g)}</b> filamentu</span>` : ''}</div>` : '') + `<div class="grid">${l.map(p => planCard(p)).join('')}</div>`;
+    }
   },
   history: {
     head() { return `<h1>✅ Historia wydruków</h1><div class="chips">${chip('all', 'Wszystkie', S.history.length)}${chip('ok', '✅ Udane', S.history.filter(h => h.ok).length)}${chip('fail', '❌ Nieudane', S.history.filter(h => !h.ok).length)}</div>${searchBox('Szukaj w historii')}`; },
@@ -835,6 +872,7 @@ const A = {
   go: el => setTab(el.dataset.t, el.dataset.v),
   sub: el => { sub[tab] = el.dataset.v; query = ''; render(); },
   newPlan: () => editPlan(null, {status: 'todo', prio: 'norm', cat: 'Sklep', qty: 1}),
+  pview: el => { planView = el.dataset.v; try { localStorage.setItem('planView', planView); } catch (e) {} render(); },
   editPlan: el => editPlan(find('plans', el.dataset.id)),
   planSet: el => { const p = find('plans', el.dataset.id); if (!p) return; p.status = el.dataset.v; if (p.status === 'printing') p.started = Date.now(); save('plans'); render(); toast(p.status === 'printing' ? '🖨 Drukuje się' : '🕒 W kolejce'); },
   finish: el => { const p = find('plans', el.dataset.id); if (p) finishPlan(p, !!el.dataset.fail); },
@@ -864,7 +902,71 @@ const A = {
   disconnect
 };
 function refresh() { renderNav(); const l = $('list'); if (l) l.innerHTML = VIEWS[tab].list(); else render(); }
+
+/* ---------- przeciąganie kart na tablicy ---------- */
+let drag = null, lp = null, noClickUntil = 0;
+function startDrag(card, e) {
+  const r = card.getBoundingClientRect(), ghost = card.cloneNode(true);
+  ghost.classList.add('ghost'); ghost.style.width = r.width + 'px'; document.body.appendChild(ghost);
+  card.classList.add('dragging');
+  const slot = document.createElement('div'); slot.className = 'slot';
+  drag = {id: card.dataset.pid, card, ghost, slot, dx: e.clientX - r.left, dy: e.clientY - r.top, col: null, x: e.clientX, y: e.clientY};
+  if (navigator.vibrate) try { navigator.vibrate(15); } catch (x) {}
+  moveDrag(e); autoScroll();
+}
+function moveDrag(e) {
+  const d = drag; d.x = e.clientX; d.y = e.clientY;
+  d.ghost.style.left = (e.clientX - d.dx) + 'px'; d.ghost.style.top = (e.clientY - d.dy) + 'px';
+  const under = document.elementFromPoint(e.clientX, e.clientY), col = under && under.closest('.bcol');
+  document.querySelectorAll('.bcol.over').forEach(c => { if (c !== col) c.classList.remove('over'); });
+  d.col = col; if (!col) { d.slot.remove(); return; }
+  col.classList.add('over');
+  if (col.dataset.st === 'done') { d.slot.remove(); return; }
+  const cards = [...col.querySelectorAll('.bcard:not(.dragging)')];
+  const before = cards.find(c => { const b = c.getBoundingClientRect(); return e.clientY < b.top + b.height / 2; });
+  if (before) col.insertBefore(d.slot, before); else col.appendChild(d.slot);
+  const dz = col.querySelector('.dz'); if (dz) dz.style.display = 'none';
+}
+function autoScroll() {
+  if (!drag) return;
+  const board = document.querySelector('.board'), main = $('main'), m = 60;
+  if (board) { const b = board.getBoundingClientRect(); if (drag.x < b.left + m) board.scrollLeft -= 14; else if (drag.x > b.right - m) board.scrollLeft += 14; }
+  const mr = main.getBoundingClientRect(); if (drag.y < mr.top + m) main.scrollTop -= 14; else if (drag.y > mr.bottom - m) main.scrollTop += 14;
+  requestAnimationFrame(autoScroll);
+}
+function endDrag(cancel) {
+  const d = drag; drag = null; noClickUntil = Date.now() + 400;
+  d.ghost.remove(); document.querySelectorAll('.bcol.over').forEach(c => c.classList.remove('over'));
+  const p = find('plans', d.id), col = d.col;
+  if (cancel || !p || !col) { d.slot.remove(); render(); return; }
+  const st = col.dataset.st;
+  if (st === 'done') { d.slot.remove(); render(); finishPlan(p, false); return; }
+  // nowa kolejność w kolumnie docelowej
+  const ids = []; [...col.children].forEach(c => { if (c === d.slot) ids.push(d.id); else if (c.classList.contains('bcard') && c.dataset.pid !== d.id) ids.push(c.dataset.pid); });
+  if (!ids.includes(d.id)) ids.push(d.id);
+  const was = p.status; p.status = st; if (st === 'printing' && was !== 'printing') p.started = Date.now();
+  ids.forEach((id, i) => { const x = find('plans', id); if (x) x.order = i * 10; });
+  save('plans'); d.slot.remove(); render();
+  if (was !== st) toast(STATUS[st][0] + ' ' + STATUS[st][1] + ': ' + p.name);
+}
+document.addEventListener('pointerdown', e => {
+  if (drag || stack.length) return;
+  const card = e.target.closest('.bcard'); if (!card) return;
+  if (e.target.closest('.handle')) { e.preventDefault(); startDrag(card, e); return; }
+  if (e.target.closest('button,a,input,select,textarea')) return;
+  const sx = e.clientX, sy = e.clientY;
+  lp = {sx, sy, t: setTimeout(() => { lp = null; startDrag(card, {clientX: sx, clientY: sy}); }, e.pointerType === 'mouse' ? 250 : 380)};
+});
+document.addEventListener('pointermove', e => {
+  if (drag) { e.preventDefault(); moveDrag(e); return; }
+  if (lp && Math.hypot(e.clientX - lp.sx, e.clientY - lp.sy) > 10) { clearTimeout(lp.t); lp = null; }
+}, {passive: false});
+document.addEventListener('pointerup', () => { if (lp) { clearTimeout(lp.t); lp = null; } if (drag) endDrag(false); });
+document.addEventListener('pointercancel', () => { if (lp) { clearTimeout(lp.t); lp = null; } if (drag) endDrag(false); });
+document.addEventListener('touchmove', e => { if (drag) e.preventDefault(); }, {passive: false});
+document.addEventListener('contextmenu', e => { if (e.target.closest('.bcard')) e.preventDefault(); });
 document.addEventListener('click', e => {
+  if (Date.now() < noClickUntil) { e.preventDefault(); e.stopPropagation(); return; }
   const el = e.target.closest('[data-a]'); if (!el) return;
   const f = A[el.dataset.a]; if (f) { e.preventDefault(); f(el); }
 });
