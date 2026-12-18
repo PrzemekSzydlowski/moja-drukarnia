@@ -6,6 +6,7 @@ Planer i magazyn do druku 3D (Bambu Lab A1 i nie tylko):
 - **Magazyn** – filamenty (gramy, szpule w zapasie, AMS), części (dysze, magnesy, śruby, opakowania),
   produkty do sprzedaży, **braki** (lista do kupienia / dodrukowania) i **sprzedaż** z podsumowaniem miesięcy
 - **Notatki** – tekstowe i **odręczne rysikiem** (nacisk rysika, gumka, linie/kratka, palec nie rysuje)
+- **Chmura** (darmowy Firebase) – te same dane na tablecie i telefonie, działa też bez internetu
 - **Kopia zapasowa** do pliku
 
 W MakerWorld kliknij **Udostępnij → Moja Drukarnia**, a link trafi do nowego planu.
@@ -23,6 +24,7 @@ Ukryty folder `.github` czasem się nie wgrywa. Wtedy **Add file → Create new 
 wklej zawartość tego pliku z paczki, **Commit changes**.
 
 ## Ważne
-- Dane są tylko na urządzeniu. Rób **Kopia → Zapisz kopię** (np. na Dysk Google). Odinstalowanie usuwa dane.
+- Włącz **Chmura → Utwórz chmurę** na tablecie, a na telefonie **Mam już kod** i wpisz ten sam kod. Kod działa jak hasło.
+- Dodatkowo co jakiś czas rób **Zapisz kopię** do pliku.
 - Nowe wersje instalują się jako aktualizacja (stały klucz w `app/debug.keystore`) – dane zostają.
 - Android 8.0 lub nowszy.

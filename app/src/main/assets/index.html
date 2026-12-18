@@ -147,7 +147,7 @@ function dbGet(k) { return new Promise(res => { try { const r = db.transaction('
 function dbPut(k, v) { return new Promise(res => { try { const t = db.transaction('kv', 'readwrite'); t.objectStore('kv').put(v, k); t.oncomplete = () => res(true); t.onerror = () => res(false); t.onabort = () => res(false); } catch (e) { res(false); } }); }
 const dirty = new Set(); let saveT;
 function save(...ks) { ks.forEach(k => dirty.add(k)); clearTimeout(saveT); saveT = setTimeout(flush, 250); }
-async function flush() { const ks = [...dirty]; dirty.clear(); for (const k of ks) { if (!(await dbPut(k, S[k]))) toast('Błąd zapisu danych!'); } }
+async function flush() { const ks = [...dirty]; dirty.clear(); for (const k of ks) { if (!(await dbPut(k, S[k]))) toast('Błąd zapisu danych!'); } if (ks.length) scheduleSync(); }
 document.addEventListener('visibilitychange', () => { if (document.hidden) flush(); });
 window.addEventListener('pagehide', flush);
 async function load() {
@@ -210,10 +210,10 @@ function confirmBox(msg, onYes, yes = 'Tak', no = 'Anuluj', onNo) {
   el.querySelector('[data-y]').onclick = () => { closeSheet(el); onYes(); };
   el.onclick = e => { if (e.target === el) closeSheet(el); };
 }
-function readImage(file, max = 1280) {
+function readImage(file, max = 1024) {
   return new Promise((res, rej) => {
     const u = URL.createObjectURL(file), img = new Image();
-    img.onload = () => { const s = Math.min(1, max / Math.max(img.naturalWidth, img.naturalHeight)); const c = document.createElement('canvas'); c.width = Math.round(img.naturalWidth * s); c.height = Math.round(img.naturalHeight * s); c.getContext('2d').drawImage(img, 0, 0, c.width, c.height); URL.revokeObjectURL(u); res(c.toDataURL('image/jpeg', .78)); };
+    img.onload = () => { const s = Math.min(1, max / Math.max(img.naturalWidth, img.naturalHeight)); const c = document.createElement('canvas'); c.width = Math.round(img.naturalWidth * s); c.height = Math.round(img.naturalHeight * s); c.getContext('2d').drawImage(img, 0, 0, c.width, c.height); URL.revokeObjectURL(u); res(c.toDataURL('image/jpeg', .72)); };
     img.onerror = () => { URL.revokeObjectURL(u); rej(); };
     img.src = u;
   });
@@ -570,12 +570,12 @@ function openDraw(note) {
   function doSave() {
     n.title = q('.dtitle').value.trim(); n.cat = q('[data-cat]').value;
     if (!n.strokes.length && !n.title) { closeSheet(el); return; }
-    const k = Math.min(2, 1800 / Math.max(n.w, n.h)), out = document.createElement('canvas');
+    const k = Math.min(1.5, 1400 / Math.max(n.w, n.h)), out = document.createElement('canvas');
     out.width = Math.round(n.w * k); out.height = Math.round(n.h * k);
     const ink = document.createElement('canvas'); ink.width = out.width; ink.height = out.height;
     const ic = ink.getContext('2d'); ic.setTransform(k, 0, 0, k, 0, 0); n.strokes.forEach(s => drawStroke(ic, s));
     const oc = out.getContext('2d'); oc.setTransform(k, 0, 0, k, 0, 0); drawBg(oc, n.w, n.h, n.bg); oc.setTransform(1, 0, 0, 1, 0, 0); oc.drawImage(ink, 0, 0);
-    n.png = out.toDataURL('image/png'); n.updated = Date.now();
+    n.png = out.toDataURL('image/jpeg', .85); n.updated = Date.now();
     upsert('notes', n); closeSheet(el); render(); toast('Notatka zapisana');
   }
   q('[data-ds]').onclick = doSave;
@@ -585,6 +585,102 @@ function openDraw(note) {
   const ro = new ResizeObserver(() => layout()); ro.observe(wrap);
   requestAnimationFrame(layout);
 }
+
+
+/* ---------- CHMURA (Firebase Firestore, darmowy plan) ---------- */
+const FB = {key: 'AIzaSyDEjgnIIL8Ss3B7GAVtPqVKhPof9AoJDBw', project: 'przepisy-23622'};
+const FAPI = 'https://firestore.googleapis.com/v1/projects/' + FB.project + '/databases/(default)/documents';
+const lsG = k => { try { return localStorage.getItem(k); } catch (e) { return null; } };
+const lsS = (k, v) => { try { v == null ? localStorage.removeItem(k) : localStorage.setItem(k, v); } catch (e) {} };
+let syncCode = lsG('syncCode') || '', syncState = '', syncTime = 0, syncing = false, syncAgain = false, snap = {}, snapLoaded = false, syncT;
+const SYNC_KEYS = KEYS;
+function newCode() { const a = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789', r = crypto.getRandomValues(new Uint8Array(12)); let c = ''; r.forEach((b, i) => { c += a[b % a.length]; if (i % 4 === 3 && i < 11) c += '-'; }); return 'DRK-' + c; }
+function cleanCode(c) { return String(c || '').toUpperCase().replace(/[^A-Z0-9-]/g, '').slice(0, 40); }
+// dwie możliwe ścieżki w bazie: własna kolekcja albo ta sama co „Moje przepisy”
+const PATHS = {own: c => ['/drukarnie/' + encodeURIComponent(c), 'items'], books: c => ['/books/' + encodeURIComponent('drukarnia-' + c), 'recipes']};
+const pathMode = () => lsG('syncPath') || 'own';
+async function fapi(path, opt) {
+  const r = await fetch(FAPI + path + (path.includes('?') ? '&' : '?') + 'key=' + FB.key, opt);
+  if (!r.ok) { const e = new Error('HTTP ' + r.status); e.status = r.status; throw e; }
+  const t = await r.text(); return t ? JSON.parse(t) : null;
+}
+function encDoc(col, item, deleted) {
+  let data = deleted ? '' : JSON.stringify(item);
+  if (data.length > 950000 && item.strokes) { const c = {...item}; delete c.strokes; data = JSON.stringify(c); }
+  if (data.length > 1000000) { const c = {...item}; delete c.strokes; delete c.photo; delete c.png; data = JSON.stringify(c); toast('Za duże zdjęcie – wysłano bez niego'); }
+  return {body: {fields: {col: {stringValue: col}, data: {stringValue: data}, deleted: {booleanValue: !!deleted}, updated: {integerValue: String(Date.now())}}}, data};
+}
+function decDoc(d) { const f = d.fields || {}; let item = null; try { item = f.data && f.data.stringValue ? JSON.parse(f.data.stringValue) : null; } catch (e) {} return {key: d.name.split('/').pop(), col: f.col ? f.col.stringValue : '', deleted: !!(f.deleted && f.deleted.booleanValue), updated: Number(f.updated ? (f.updated.integerValue || 0) : 0), item, raw: f.data ? f.data.stringValue : ''}; }
+async function pushDoc(key, body) { const [base, coll] = PATHS[pathMode()](syncCode); await fapi(base + '/' + coll + '/' + encodeURIComponent(key), {method: 'PATCH', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)}); }
+async function pullSince(since) {
+  const [base, coll] = PATHS[pathMode()](syncCode), out = []; let s = Math.max(0, Math.floor(since));
+  for (let page = 0; page < 30; page++) {
+    const body = {structuredQuery: {from: [{collectionId: coll}], where: {fieldFilter: {field: {fieldPath: 'updated'}, op: 'GREATER_THAN', value: {integerValue: String(s)}}}, orderBy: [{field: {fieldPath: 'updated'}, direction: 'ASCENDING'}], limit: 200}};
+    const res = await fapi(base + ':runQuery', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)});
+    const got = (res || []).filter(x => x.document).map(x => decDoc(x.document));
+    out.push(...got); if (got.length < 200) break; s = got[got.length - 1].updated || s;
+  }
+  return out;
+}
+const docKey = (col, id) => col + '_' + id;
+async function loadSnap() { if (snapLoaded) return; const v = db ? await dbGet('syncSnap') : null; snap = v && typeof v === 'object' ? v : {}; snapLoaded = true; }
+function setSyncState(t) { syncState = t; const el = $('syncst'); if (el) el.textContent = t; }
+function scheduleSync(ms = 1500) { if (!syncCode) return; clearTimeout(syncT); syncT = setTimeout(doSync, ms); }
+async function doSync() {
+  if (!syncCode || !db) return;
+  if (syncing) { syncAgain = true; return; }
+  syncing = true; setSyncState('☁️ Synchronizacja…');
+  try {
+    await loadSnap();
+    const ck = 'syncCur_' + syncCode, cur = +lsG(ck) || 0;
+    let remote;
+    try { remote = await pullSince(cur ? cur - 300000 : 0); }
+    catch (e) { if (e.status === 403 && pathMode() === 'own') { lsS('syncPath', 'books'); remote = await pullSince(cur ? cur - 300000 : 0); } else throw e; }
+    let max = cur, changed = false;
+    // snap[key] = {l: tekst lokalny po ostatniej synchronizacji, s: tekst wysłany do chmury}
+    for (const r of remote) {
+      max = Math.max(max, r.updated);
+      const col = r.col; if (!SYNC_KEYS.includes(col)) continue;
+      const key = r.key, id = key.slice(col.length + 1), sn = snap[key];
+      if (sn && !r.deleted && r.raw === sn.s) continue; // to nasza własna wysłana wersja
+      const i = S[col].findIndex(x => x.id === id), loc = i >= 0 ? S[col][i] : null;
+      const locJ = loc ? JSON.stringify(loc) : null;
+      const locChanged = loc ? (!sn || locJ !== sn.l) : !!sn;
+      if (locChanged && ((loc && loc.updated) || Date.now()) >= r.updated) continue; // nasza zmiana jest nowsza
+      if (r.deleted) { if (loc) { S[col].splice(i, 1); save(col); changed = true; } delete snap[key]; continue; }
+      if (!r.item) continue;
+      const item = r.item;
+      if (loc && loc.strokes && !item.strokes && loc.updated === item.updated) item.strokes = loc.strokes;
+      const remJ = JSON.stringify(item);
+      if (remJ !== locJ) { if (i >= 0) S[col][i] = item; else S[col].unshift(item); save(col); changed = true; }
+      snap[key] = {l: remJ, s: r.raw};
+    }
+    lsS(ck, String(max));
+    // wyślij zmiany z tego urządzenia
+    const present = new Set();
+    for (const col of SYNC_KEYS) for (const it of S[col]) {
+      const key = docKey(col, it.id); present.add(key);
+      let j = JSON.stringify(it);
+      if (!snap[key] || j !== snap[key].l) { it.updated = Date.now(); j = JSON.stringify(it); const d = encDoc(col, it); await pushDoc(key, d.body); snap[key] = {l: j, s: d.data}; save(col); }
+    }
+    for (const key of Object.keys(snap)) if (!present.has(key)) { const col = key.split('_')[0]; await pushDoc(key, encDoc(col, null, true).body); delete snap[key]; }
+    await dbPut('syncSnap', snap);
+    syncTime = Date.now(); setSyncState('☁️ W chmurze ✓ ' + new Date().toLocaleTimeString('pl-PL', {hour: '2-digit', minute: '2-digit'}));
+    if (changed && !stack.length) render(); else if (changed) renderNav();
+  } catch (e) {
+    setSyncState(navigator.onLine === false ? '☁️ Brak internetu – zapisane w urządzeniu' : e.status === 403 ? '☁️ Baza nie przyjmuje danych (reguły Firebase)' : '☁️ Brak połączenia z chmurą');
+  }
+  syncing = false;
+  if (syncAgain) { syncAgain = false; scheduleSync(500); }
+}
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') scheduleSync(300); });
+window.addEventListener('online', () => scheduleSync(300));
+setInterval(() => { if (document.visibilityState === 'visible') scheduleSync(0); }, 30000);
+function connectCode(c, isNew) {
+  syncCode = cleanCode(c); lsS('syncCode', syncCode); snap = {}; snapLoaded = true; dbPut('syncSnap', {});
+  render(); doSync().then(() => { render(); toast(isNew ? 'Chmura utworzona ☁️' : 'Połączono z chmurą ☁️'); });
+}
+function disconnect() { confirmBox('Odłączyć to urządzenie od chmury? Dane zostaną w urządzeniu, ale przestaną się synchronizować.', () => { syncCode = ''; lsS('syncCode', null); setSyncState(''); render(); }, 'Odłącz'); }
 
 /* ---------- KOPIA ---------- */
 function backup() {
@@ -608,7 +704,7 @@ function shortageText() {
 }
 
 /* ---------- WIDOKI ---------- */
-const TABS = [['start', '🏠', 'Start'], ['plans', '📋', 'Plany'], ['history', '✅', 'Historia'], ['stock', '📦', 'Magazyn'], ['notes', '📝', 'Notatki'], ['more', '💾', 'Kopia']];
+const TABS = [['start', '🏠', 'Start'], ['plans', '📋', 'Plany'], ['history', '✅', 'Historia'], ['stock', '📦', 'Magazyn'], ['notes', '📝', 'Notatki'], ['more', '☁️', 'Chmura']];
 let tab = 'start', query = '';
 const sub = {plans: 'all', history: 'all', stock: 'fil', notes: 'all'};
 const match = (o, ...ks) => !query || ks.some(k => String(o[k] || '').toLowerCase().includes(query.toLowerCase()));
@@ -624,7 +720,7 @@ const VIEWS = {
     const sm = S.sales.filter(s => monthKey(s.date) === m), rev = sm.reduce((a, s) => a + s.qty * s.price, 0);
     const filKg = S.filaments.reduce((a, f) => a + filTotal(f), 0), sh = shortages();
     const printing = sortPlans(S.plans.filter(p => p.status === 'printing')), todo = sortPlans(S.plans.filter(p => p.status === 'todo'));
-    return `<h1>🖨 Moja Drukarnia</h1>
+    return `<h1>🖨 Moja Drukarnia${syncCode ? `<span class="sp"></span><span class="meta" id="syncst" style="font-size:13px;font-weight:400" data-a="tab" data-v="more">${esc(syncState || '☁️')}</span>` : ''}</h1>
     <div class="qa"><button class="btn pri" data-a="newPlan">➕ Plan druku</button><button class="btn" data-a="newSale">💰 Sprzedaż</button><button class="btn" data-a="newNote">📝 Notatka</button><button class="btn" data-a="newDraw">✏️ Odręczna</button></div>
     <div class="stats">
       <div class="stat click" data-a="go" data-t="plans" data-v="printing"><div class="v">${printing.length}</div><div class="l">🖨 Drukuje się</div></div>
@@ -700,9 +796,20 @@ const VIEWS = {
   },
   more: {head() {
     const cnt = KEYS.reduce((a, k) => a + S[k].length, 0);
-    return `<h1>💾 Kopia zapasowa</h1>
-    <div class="card col" style="max-width:640px"><div>Dane są zapisane tylko na tym urządzeniu (${cnt} wpisów). <b>Odinstalowanie aplikacji je usuwa.</b> Rób kopię np. raz w tygodniu i trzymaj ją na Dysku Google.</div>
-    <div class="acts"><button class="btn pri" data-a="backup">💾 Zapisz kopię</button><label class="btn">📂 Wczytaj kopię<input type="file" accept="application/json,.json" hidden data-restore></label></div></div>
+    const cloud = syncCode ? `<div class="card col" style="max-width:640px">
+      <div style="font-weight:700;font-size:17px">☁️ Chmura włączona</div>
+      <div class="meta" id="syncst">${esc(syncState || '☁️ …')}</div>
+      <div>Kod tej chmury (wpisz go na telefonie, żeby mieć te same dane):</div>
+      <div style="font-size:22px;font-weight:800;letter-spacing:1px;background:var(--card2);border-radius:10px;padding:10px 14px;text-align:center;user-select:all">${esc(syncCode)}</div>
+      <div class="acts"><button class="btn pri" data-a="syncNow">🔄 Synchronizuj teraz</button><button class="btn" data-a="shareCode">📤 Wyślij kod</button><button class="btn warn" data-a="disconnect">Odłącz urządzenie</button></div>
+      <div class="hint" style="margin:0">Kod działa jak hasło – nie pokazuj go obcym. Zmiany wysyłają się same, a z innych urządzeń przychodzą co ok. 30 s.</div></div>`
+    : `<div class="card col" style="max-width:640px"><div style="font-weight:700;font-size:17px">☁️ Tablet + telefon – te same dane</div>
+      <div>Dane zapiszą się w darmowej chmurze Firebase i będą się same synchronizować między urządzeniami. Na każdym urządzeniu nadal działa bez internetu.</div>
+      <div class="acts"><button class="btn pri" data-a="cloudNew">☁️ Utwórz chmurę (na pierwszym urządzeniu)</button><button class="btn" data-a="cloudJoin">🔗 Mam już kod (drugie urządzenie)</button></div></div>`;
+    return `<h1>☁️ Chmura i kopia</h1>${cloud}
+    <h3>💾 Kopia zapasowa do pliku</h3>
+    <div class="card col" style="max-width:640px"><div>Na tym urządzeniu jest ${cnt} wpisów. Kopia w pliku to dodatkowe zabezpieczenie, np. raz w miesiącu na Dysk Google.</div>
+    <div class="acts"><button class="btn" data-a="backup">💾 Zapisz kopię</button><label class="btn">📂 Wczytaj kopię<input type="file" accept="application/json,.json" hidden data-restore></label></div></div>
     <h3>Ile czego jest</h3><div class="sum" style="max-width:640px"><span>Plany: <b>${S.plans.length}</b></span><span>Historia: <b>${S.history.length}</b></span><span>Filamenty: <b>${S.filaments.length}</b></span><span>Części: <b>${S.parts.length}</b></span><span>Produkty: <b>${S.products.length}</b></span><span>Sprzedaże: <b>${S.sales.length}</b></span><span>Notatki: <b>${S.notes.length}</b></span></div>
     <h3>Wskazówki</h3><div class="card col note" style="max-width:640px;-webkit-line-clamp:unset;color:var(--tx)">• W MakerWorld kliknij <b>Udostępnij → Moja Drukarnia</b>, a link trafi do nowego planu.
 • Czas i gramy na sztukę bierz z podsumowania w Bambu Studio – aplikacja policzy całość.
@@ -749,7 +856,12 @@ const A = {
   shareShort: () => { const t = shortageText(); if (!t) { toast('Brak braków'); return; } if (AND && AND.shareText) AND.shareText(t); else if (navigator.share) navigator.share({text: t}).catch(() => {}); else { navigator.clipboard && navigator.clipboard.writeText(t); toast('Skopiowano listę'); } },
   newNote: () => editNote(), newDraw: () => openDraw(),
   openNote: el => { const n = find('notes', el.dataset.id); if (n.type === 'draw') openDraw(n); else editNote(n); },
-  backup
+  backup,
+  syncNow: () => { setSyncState('☁️ Synchronizacja…'); doSync(); },
+  cloudNew: () => confirmBox('Utworzyć chmurę i wysłać do niej dane z tego urządzenia?', () => connectCode(newCode(), true), 'Utwórz'),
+  cloudJoin: () => openForm({title: 'Połącz z chmurą', saveLabel: 'Połącz', fields: [{k: 'code', label: 'Kod chmury z drugiego urządzenia', req: true, ph: 'DRK-XXXX-XXXX-XXXX'}, {type: 'hint', html: 'Dane z tego urządzenia połączą się z danymi w chmurze (nic nie zginie).'}], value: {}, onSave: o => { const c = cleanCode(o.code); if (c.length < 10) { toast('Za krótki kod'); return false; } connectCode(c, false); }}),
+  shareCode: () => { const t = 'Kod chmury Moja Drukarnia: ' + syncCode; if (AND && AND.shareText) AND.shareText(t); else if (navigator.clipboard) { navigator.clipboard.writeText(syncCode); toast('Skopiowano kod'); } },
+  disconnect
 };
 function refresh() { renderNav(); const l = $('list'); if (l) l.innerHTML = VIEWS[tab].list(); else render(); }
 document.addEventListener('click', e => {
@@ -773,7 +885,7 @@ window.onShared = () => {
   editPlan(null, {name, link, status: 'idea', prio: 'norm', cat: 'Sklep', qty: 1});
 };
 
-(async () => { await load(); render(); window.onShared(); })();
+(async () => { await load(); render(); window.onShared(); scheduleSync(200); })();
 </script>
 </body>
 </html>
