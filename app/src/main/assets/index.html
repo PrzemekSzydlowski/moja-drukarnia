@@ -132,6 +132,25 @@ h3{margin:22px 0 10px;font-size:16px;color:var(--mut);font-weight:600}
 .dragging{opacity:.25}
 .ghost{position:fixed;pointer-events:none;z-index:40;transform:rotate(2deg) scale(1.02);box-shadow:0 12px 34px rgba(0,0,0,.65);opacity:.96;margin:0}
 .slot{height:6px;border-radius:3px;background:var(--g);flex:none}
+/* etykiety QR i skaner */
+.lblprev{background:#fff;color:#000;border-radius:10px;padding:14px;display:flex;justify-content:center;overflow:auto;margin-bottom:12px}
+.lbl{box-sizing:border-box;display:flex;align-items:center;gap:2mm;padding:2mm;overflow:hidden;background:#fff;color:#000;font-family:Roboto,Arial,sans-serif}
+.lbl .q{flex:none}.lbl .q svg{width:100%;height:100%;display:block}
+.lbl .t{display:flex;flex-direction:column;min-width:0;gap:.6mm;line-height:1.15}
+.lbl b{word-break:break-word}.lbl i{color:#555;font-style:normal}
+.lbl .sw2{display:inline-block;width:3mm;height:3mm;border-radius:50%;border:.25mm solid #000;vertical-align:-.4mm;margin-right:1mm}
+.s-S{width:52.5mm;height:29.7mm}.s-S .q{width:25mm;height:25mm}.s-S b{font-size:8pt}.s-S span{font-size:6.5pt}.s-S i{font-size:5pt}
+.s-M{width:70mm;height:37mm}.s-M .q{width:33mm;height:33mm}.s-M b{font-size:10.5pt}.s-M span{font-size:8pt}.s-M i{font-size:6pt}
+.s-L{width:105mm;height:57mm}.s-L .q{width:52mm;height:52mm}.s-L b{font-size:15pt}.s-L span{font-size:10.5pt}.s-L i{font-size:8pt}
+.lsel{display:flex;align-items:center;gap:10px;padding:8px 10px;background:var(--card);border:1px solid var(--line);border-radius:10px;margin-bottom:6px}
+.lsel .cb{min-width:0}.lsel input[type=text]{width:64px;padding:6px 8px;text-align:center}
+.sheet.full .scan{position:fixed;inset:0;background:#000;display:flex;flex-direction:column}
+.sv{flex:1;position:relative;overflow:hidden;display:flex;align-items:center;justify-content:center}
+.sv video{width:100%;height:100%;object-fit:cover}
+.frame{position:absolute;width:min(70vw,70vh,420px);aspect-ratio:1;border:3px solid var(--g);border-radius:18px;box-shadow:0 0 0 9999px rgba(0,0,0,.45)}
+.smsg{position:absolute;bottom:28px;left:50%;transform:translateX(-50%);background:rgba(0,0,0,.7);color:#fff;padding:8px 14px;border-radius:10px;font-weight:600;text-align:center;max-width:90%}
+.det{display:grid;grid-template-columns:auto 1fr;gap:6px 14px;margin-top:12px;font-size:14px}
+.det dt{color:var(--mut)}.det dd{margin:0;word-break:break-word;white-space:pre-wrap}
 #toast{position:fixed;left:50%;bottom:86px;transform:translateX(-50%);background:#F3F4F6;color:#111;padding:10px 16px;border-radius:10px;font-weight:600;z-index:50;display:none;max-width:90%;text-align:center}
 </style>
 </head>
@@ -139,6 +158,8 @@ h3{margin:22px 0 10px;font-size:16px;color:var(--mut);font-weight:600}
 <div id="app"><nav id="nav"></nav><main id="main"></main></div>
 <div id="sheets"></div>
 <div id="toast"></div>
+<script src="lib/qrcode.js"></script>
+<script src="lib/jsQR.js"></script>
 <script>
 'use strict';
 const AND = window.Android || null;
@@ -152,6 +173,8 @@ const zl = v => num(v).toLocaleString('pl-PL', {minimumFractionDigits: 2, maximu
 const gr = g => { g = Math.round(num(g)); return g >= 1000 ? (g / 1000).toLocaleString('pl-PL', {maximumFractionDigits: 2}) + ' kg' : g + ' g'; };
 const fmtDate = d => d ? d.split('-').reverse().join('.') : '';
 const fmtTime = m => { m = Math.round(num(m)); if (!m) return ''; const h = Math.floor(m / 60), r = m % 60; return (h ? h + ' h' : '') + (h && r ? ' ' : '') + (r ? r + ' min' : ''); };
+const lsG = k => { try { return localStorage.getItem(k); } catch (e) { return null; } };
+const lsS = (k, v) => { try { v == null ? localStorage.removeItem(k) : localStorage.setItem(k, v); } catch (e) {} };
 const MONTHS = ['styczeń','luty','marzec','kwiecień','maj','czerwiec','lipiec','sierpień','wrzesień','październik','listopad','grudzień'];
 const monthName = ym => { const [y, m] = ym.split('-'); return MONTHS[+m - 1] + ' ' + y; };
 
@@ -424,7 +447,7 @@ function filCard(f) {
   const cls = tot <= 0 ? 'zero' : (num(f.minG) && tot <= num(f.minG)) ? 'lo' : '';
   return `<div class="card col"><div class="row"><i class="sw" style="background:${esc(f.color || '#888')}"></i><div class="cb" data-a="editFil" data-id="${f.id}" style="cursor:pointer"><div class="ct" style="margin:0">${esc(f.material || '')} ${esc(f.colorName || '')}</div><div class="meta">${esc(f.brand || '')}${f.slot ? ' · 📍 ' + esc(f.slot) : ''}${f.price ? ' · ' + zl(f.price) : ''}</div></div></div>
    <div><div class="bar"><i class="${cls}" style="width:${pct}%"></i></div><div class="meta"><span>Otwarta: <b style="color:var(--tx)">${gr(left)}</b> / ${gr(sp)}</span>${num(f.spares) ? `<span>+ ${num(f.spares)} pełn${num(f.spares) === 1 ? 'a szpula' : 'e szpule'}</span>` : ''}<span class="${cls === 'zero' ? 'red' : cls === 'lo' ? 'ora' : ''}">Razem ${gr(tot)}</span></div></div>
-   <div class="acts" style="margin-top:2px"><button class="btn sm" data-a="useFil" data-id="${f.id}">➖ Zużyj</button>${num(f.spares) ? `<button class="btn sm" data-a="openSpool" data-id="${f.id}">🔄 Otwórz nową szpulę</button>` : ''}<button class="btn sm" data-a="buySpool" data-id="${f.id}">➕ Kupiłem szpulę</button></div></div>`;
+   <div class="acts" style="margin-top:2px"><button class="btn sm" data-a="useFil" data-id="${f.id}">➖ Zużyj</button>${num(f.spares) ? `<button class="btn sm" data-a="openSpool" data-id="${f.id}">🔄 Otwórz nową szpulę</button>` : ''}<button class="btn sm" data-a="buySpool" data-id="${f.id}">➕ Kupiłem szpulę</button><button class="btn sm" data-a="label" data-k="fil" data-id="${f.id}">🏷 QR</button></div></div>`;
 }
 function editPart(p) {
   openForm({
@@ -444,7 +467,7 @@ function editPart(p) {
 function partRow(p) {
   const q = num(p.qty), lo = q <= 0 ? 'red' : (num(p.min) && q <= num(p.min)) ? 'ora' : '';
   return `<div class="li"><div class="cb" data-a="editPart" data-id="${p.id}"><div style="font-weight:700">${esc(p.name)}</div><div class="meta">${esc(p.cat || '')}${p.loc ? ' · 📍 ' + esc(p.loc) : ''}${p.min !== '' && p.min != null ? ' · min ' + num(p.min) : ''}</div></div>
-   <div class="qty"><button class="qb" data-a="partQ" data-id="${p.id}" data-d="-1">−</button><b class="${lo}">${q}<small style="font-size:12px;color:var(--mut)"> ${esc(p.unit || 'szt')}</small></b><button class="qb" data-a="partQ" data-id="${p.id}" data-d="1">+</button></div></div>`;
+   <button class="qb" data-a="label" data-k="part" data-id="${p.id}" title="Etykieta QR" style="font-size:17px">🏷</button><div class="qty"><button class="qb" data-a="partQ" data-id="${p.id}" data-d="-1">−</button><b class="${lo}">${q}<small style="font-size:12px;color:var(--mut)"> ${esc(p.unit || 'szt')}</small></b><button class="qb" data-a="partQ" data-id="${p.id}" data-d="1">+</button></div></div>`;
 }
 function editProd(p) {
   openForm({
@@ -469,7 +492,7 @@ function prodCard(p) {
    <div class="cb"><div class="ct" data-a="editProd" data-id="${p.id}" style="cursor:pointer">${esc(p.name)}</div>
    <div class="meta"><span>${esc(p.cat || '')}</span>${p.price ? `<span>🏷 ${zl(p.price)}</span>` : ''}${margin != null ? `<span class="${margin > 0 ? 'grn' : 'red'}">zysk ${zl(margin)}</span>` : ''}</div>
    <div class="row" style="margin-top:8px;justify-content:space-between;flex-wrap:wrap"><div class="qty"><button class="qb" data-a="prodQ" data-id="${p.id}" data-d="-1">−</button><b class="${lo}">${q}<small style="font-size:12px;color:var(--mut)"> szt</small></b><button class="qb" data-a="prodQ" data-id="${p.id}" data-d="1">+</button></div>
-   <div class="acts" style="margin:0"><button class="btn sm pri" data-a="sell" data-id="${p.id}">💰 Sprzedaj</button><button class="btn sm" data-a="printProd" data-id="${p.id}">🖨 Dodrukuj</button></div></div></div></div>`;
+   <div class="acts" style="margin:0"><button class="btn sm pri" data-a="sell" data-id="${p.id}">💰 Sprzedaj</button><button class="btn sm" data-a="printProd" data-id="${p.id}">🖨 Dodrukuj</button><button class="btn sm" data-a="label" data-k="prod" data-id="${p.id}">🏷 QR</button></div></div></div></div>`;
 }
 function sellForm(p) {
   openForm({
@@ -606,11 +629,157 @@ function openDraw(note) {
 }
 
 
+
+/* ---------- KODY QR: etykiety, druk, skaner ---------- */
+const KCOL = {fil: 'filaments', part: 'parts', prod: 'products'}, KCH = {fil: 'f', part: 'c', prod: 'p'}, CHK = {f: 'fil', c: 'part', p: 'prod'};
+const KNAME = {fil: 'Filament', part: 'Część', prod: 'Produkt'};
+const codeOf = (kind, id) => 'DRK:' + KCH[kind] + ':' + id;
+function parseCode(t) { const m = String(t || '').trim().match(/^DRK:([fcp]):([A-Za-z0-9_-]+)$/); return m ? {kind: CHK[m[1]], id: m[2]} : null; }
+function qrSvg(text) {
+  if (typeof qrcode !== 'function') return '<svg viewBox="0 0 10 10"></svg>';
+  const q = qrcode(0, 'M'); q.addData(text); q.make();
+  const n = q.getModuleCount(), m = 3; let d = '';
+  for (let r = 0; r < n; r++) for (let c = 0; c < n; c++) if (q.isDark(r, c)) d += 'M' + (c + m) + ',' + (r + m) + 'h1v1h-1z';
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${n + 2 * m} ${n + 2 * m}" shape-rendering="crispEdges"><rect width="100%" height="100%" fill="#fff"/><path d="${d}" fill="#000"/></svg>`;
+}
+function labelInfo(kind, it) {
+  if (kind === 'fil') return {title: [it.material, it.colorName].filter(Boolean).join(' '), color: it.color, lines: [it.brand, 'Szpula ' + gr(num(it.spoolG) || 1000), it.slot ? 'Miejsce: ' + it.slot : ''].filter(Boolean)};
+  if (kind === 'part') return {title: it.name, lines: [it.cat, it.loc ? 'Miejsce: ' + it.loc : '', it.unit && it.unit !== 'szt' ? 'Jedn.: ' + it.unit : ''].filter(Boolean)};
+  return {title: it.name, lines: [it.cat, num(it.price) ? zl(it.price) : ''].filter(Boolean)};
+}
+function labelHtml(kind, it, size) {
+  const L = labelInfo(kind, it);
+  return `<div class="lbl s-${size}"><div class="q">${qrSvg(codeOf(kind, it.id))}</div><div class="t"><b>${L.color ? `<span class="sw2" style="background:${esc(L.color)}"></span>` : ''}${esc(L.title)}</b>${L.lines.map(l => `<span>${esc(l)}</span>`).join('')}<i>${KNAME[kind]} · Moja Drukarnia</i></div></div>`;
+}
+const PER_PAGE = {S: 40, M: 24, L: 10};
+function printLabels(list, size, guides) {
+  const labels = []; list.forEach(x => { const it = find(KCOL[x.kind], x.id); if (it) for (let i = 0; i < Math.max(1, Math.min(99, num(x.copies) || 1)); i++) labels.push(labelHtml(x.kind, it, size)); });
+  if (!labels.length) { toast('Nic nie wybrano'); return; }
+  const pages = []; for (let i = 0; i < labels.length; i += PER_PAGE[size]) pages.push(labels.slice(i, i + PER_PAGE[size]));
+  const css = document.querySelector('style').textContent.match(/\.lbl\{[\s\S]*?\.s-L i\{[^}]*\}/)[0];
+  const html = `<!doctype html><html><head><meta charset="utf-8"><title>Etykiety</title><style>@page{size:A4;margin:0}html,body{margin:0;padding:0;background:#fff}
+.page{width:210mm;height:296mm;display:flex;flex-wrap:wrap;align-content:flex-start;overflow:hidden;page-break-after:always;${size === 'L' ? 'padding-top:5.5mm;box-sizing:border-box;' : ''}}
+.page:last-child{page-break-after:auto}${guides ? '.lbl{outline:.1mm dashed #bbb;outline-offset:-.05mm}' : ''}${css}</style></head><body>${pages.map(pg => `<div class="page">${pg.join('')}</div>`).join('')}</body></html>`;
+  if (AND && AND.printHtml) AND.printHtml(html, 'Etykiety Moja Drukarnia');
+  else { const w = window.open('', '_blank'); if (!w) { toast('Przeglądarka zablokowała okno wydruku'); return; } w.document.write(html); w.document.close(); setTimeout(() => w.print(), 400); }
+}
+const SIZES = [['M', 'Średnia 70×37 mm (24 na A4)'], ['S', 'Mała 52,5×29,7 mm (40 na A4)'], ['L', 'Duża 105×57 mm (10 na A4)']];
+let labelSize = lsG('labelSize') || 'M', labelGuides = lsG('labelGuides') !== '0';
+function openLabel(kind, id) {
+  const it = find(KCOL[kind], id); if (!it) return;
+  const el = document.createElement('div'); el.className = 'sheet';
+  el.innerHTML = `<div class="sh"><div class="shh"><button class="x" data-close>✕</button><h2>🏷 Etykieta QR</h2><button class="btn pri" data-print>🖨 Drukuj</button></div><div class="shb">
+    <div class="lblprev" data-prev></div>
+    <div class="fr"><label class="f"><span>Rozmiar etykiety</span><select data-size>${optHtml(SIZES, labelSize)}</select></label><label class="f"><span>Ile sztuk</span><input data-copies type="text" inputmode="numeric" value="1"></label></div>
+    <label class="fc"><input type="checkbox" data-guides${labelGuides ? ' checked' : ''}><span>Linie do cięcia (gdy drukujesz na zwykłej kartce)</span></label>
+    <div class="hint">Wydrukujesz na drukarce albo zapiszesz jako PDF. Na arkuszu samoprzylepnym A4 wybierz rozmiar zgodny z arkuszem i wyłącz linie do cięcia. Kod zeskanujesz w aplikacji przyciskiem 📷 Skanuj – na każdym połączonym urządzeniu.</div>
+    <button class="btn" data-more>🏷 Więcej etykiet naraz…</button></div></div>`;
+  pushSheet(el);
+  const prev = () => { el.querySelector('[data-prev]').innerHTML = labelHtml(kind, it, el.querySelector('[data-size]').value); };
+  prev();
+  el.querySelector('[data-size]').onchange = () => { labelSize = el.querySelector('[data-size]').value; lsS('labelSize', labelSize); prev(); };
+  el.querySelector('[data-guides]').onchange = e => { labelGuides = e.target.checked; lsS('labelGuides', labelGuides ? '1' : '0'); };
+  el.querySelector('[data-close]').onclick = () => closeSheet(el);
+  el.querySelector('[data-print]').onclick = () => printLabels([{kind, id, copies: el.querySelector('[data-copies]').value}], el.querySelector('[data-size]').value, labelGuides);
+  el.querySelector('[data-more]').onclick = () => { closeSheet(el); openLabels({[kind + ':' + id]: 1}); };
+}
+function openLabels(pre = {}) {
+  const groups = [['fil', '🧵 Filamenty', S.filaments, f => filLabel(f)], ['part', '🔩 Części', S.parts, p => p.name + (p.loc ? ' · ' + p.loc : '')], ['prod', '🎁 Produkty', S.products, p => p.name]];
+  const el = document.createElement('div'); el.className = 'sheet';
+  el.innerHTML = `<div class="sh"><div class="shh"><button class="x" data-close>✕</button><h2>🏷 Etykiety do druku</h2><button class="btn pri" data-print>🖨 Drukuj</button></div><div class="shb">
+    <div class="fr"><label class="f"><span>Rozmiar etykiety</span><select data-size>${optHtml(SIZES, labelSize)}</select></label></div>
+    <label class="fc"><input type="checkbox" data-guides${labelGuides ? ' checked' : ''}><span>Linie do cięcia</span></label>
+    ${groups.map(([k, t, arr, nm]) => arr.length ? `<div class="mh"><span>${t}</span><button class="btn sm" data-all="${k}">Zaznacz wszystkie</button></div>${arr.map(it => `<label class="lsel"><input type="checkbox" data-pick="${k}:${it.id}"${pre[k + ':' + it.id] ? ' checked' : ''}><div class="cb">${k === 'fil' ? `<i class="sw" style="width:14px;height:14px;display:inline-block;vertical-align:-2px;background:${esc(it.color || '#888')}"></i> ` : ''}${esc(nm(it))}</div><span class="meta">szt.</span><input type="text" inputmode="numeric" data-cp="${k}:${it.id}" value="${pre[k + ':' + it.id] || 1}"></label>`).join('')}` : '').join('') || empty('Najpierw dodaj coś do magazynu')}
+  </div></div>`;
+  pushSheet(el);
+  el.querySelector('[data-close]').onclick = () => closeSheet(el);
+  el.querySelector('[data-guides]').onchange = e => { labelGuides = e.target.checked; lsS('labelGuides', labelGuides ? '1' : '0'); };
+  el.querySelectorAll('[data-all]').forEach(b => b.onclick = e => { e.preventDefault(); const boxes = [...el.querySelectorAll(`[data-pick^="${b.dataset.all}:"]`)]; const on = !boxes.every(x => x.checked); boxes.forEach(x => x.checked = on); });
+  el.querySelector('[data-print]').onclick = () => {
+    const size = el.querySelector('[data-size]').value; labelSize = size; lsS('labelSize', size);
+    const list = [...el.querySelectorAll('[data-pick]:checked')].map(x => { const [kind, id] = x.dataset.pick.split(':'); return {kind, id, copies: el.querySelector(`[data-cp="${x.dataset.pick}"]`).value}; });
+    printLabels(list, size, labelGuides);
+  };
+}
+function openItem(kind, id) {
+  const el = document.createElement('div'); el.className = 'sheet'; el._item = true;
+  el.innerHTML = `<div class="sh"><div class="shh"><button class="x" data-close>✕</button><h2></h2><button class="btn" data-edit>✏️ Edytuj</button></div><div class="shb"><div data-body></div>
+    <div class="acts" style="margin-top:14px"><button class="btn" data-a="label" data-k="${kind}" data-id="${id}">🏷 Etykieta</button><button class="btn" data-a="scan">📷 Skanuj kolejny</button></div></div></div>`;
+  el._refresh = () => {
+    const it = find(KCOL[kind], id); if (!it) { closeSheet(el); return; }
+    el.querySelector('h2').textContent = KNAME[kind] + ': ' + (kind === 'fil' ? filLabel(it) : it.name);
+    let card = '', det = [];
+    if (kind === 'fil') { card = filCard(it); det = [['Producent', it.brand], ['Miejsce', it.slot], ['Cena szpuli', num(it.price) ? zl(it.price) : ''], ['Notatki', it.note]]; }
+    if (kind === 'part') { card = `<div class="list">${partRow(it)}</div>`; det = [['Kategoria', it.cat], ['Miejsce', it.loc], ['Minimum', it.min !== '' && it.min != null ? num(it.min) + ' ' + (it.unit || 'szt') : ''], ['Cena', num(it.price) ? zl(it.price) : ''], ['Gdzie kupić', it.link], ['Notatki', it.note]]; }
+    if (kind === 'prod') { const sold = S.sales.filter(x => x.productId === id).reduce((a, x) => a + x.qty, 0), made = S.history.filter(h => h.productId === id).reduce((a, h) => a + num(h.qty), 0); card = prodCard(it); det = [['Kategoria', it.cat], ['Cena', num(it.price) ? zl(it.price) : ''], ['Koszt 1 szt.', num(it.cost) ? zl(it.cost) : ''], ['Sprzedano', sold ? sold + ' szt' : ''], ['Wydrukowano', made ? made + ' szt' : ''], ['Link', it.link], ['Opis', it.note]]; }
+    det = det.filter(d => d[1]);
+    el.querySelector('[data-body]').innerHTML = card + (det.length ? `<dl class="det">${det.map(([k, v]) => `<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`).join('')}</dl>` : '');
+  };
+  el.querySelector('[data-close]').onclick = () => closeSheet(el);
+  el.querySelector('[data-edit]').onclick = () => { const it = find(KCOL[kind], id); if (it) ({fil: editFil, part: editPart, prod: editProd})[kind](it); };
+  pushSheet(el); el._refresh();
+}
+function handleCode(text) {
+  const c = parseCode(text);
+  if (!c) return {ok: false, msg: 'To nie jest kod z Mojej Drukarni'};
+  if (!find(KCOL[c.kind], c.id)) return {ok: false, msg: 'Tego przedmiotu nie ma (już) w magazynie'};
+  return {ok: true, c};
+}
+function decodeImageData(img, w, h) { return typeof jsQR === 'function' ? jsQR(img.data, w, h, {inversionAttempts: 'attemptBoth'}) : null; }
+function openScanner() {
+  const el = document.createElement('div'); el.className = 'sheet full';
+  el.innerHTML = `<div class="scan"><div class="dtb" style="background:#0E1014"><button class="x" data-sx>✕</button><b style="font-size:17px">📷 Skanuj kod QR</b><span style="flex:1"></span><label class="tb" style="display:flex;align-items:center">🖼 Ze zdjęcia<input type="file" accept="image/*" hidden data-photo-scan></label></div>
+    <div class="sv"><video playsinline muted autoplay></video><div class="frame"></div><div class="smsg" data-msg>Skieruj aparat na etykietę</div></div></div>`;
+  pushSheet(el);
+  const video = el.querySelector('video'), msg = t => el.querySelector('[data-msg]').textContent = t;
+  const cv = document.createElement('canvas'), cx = cv.getContext('2d', {willReadFrequently: true});
+  let stream = null, alive = true, det = null, lastBad = '', timer = null;
+  const stop = () => { alive = false; clearTimeout(timer); if (stream) stream.getTracks().forEach(t => t.stop()); stream = null; };
+  const close = () => { stop(); closeSheet(el); };
+  const found = text => {
+    const r = handleCode(text);
+    if (!r.ok) { if (text !== lastBad) { lastBad = text; msg(r.msg); if (navigator.vibrate) try { navigator.vibrate([30, 60, 30]); } catch (e) {} } return false; }
+    if (navigator.vibrate) try { navigator.vibrate(40); } catch (e) {}
+    close(); openItem(r.c.kind, r.c.id); return true;
+  };
+  el.querySelector('[data-sx]').onclick = close; el._onBack = close;
+  el.querySelector('[data-photo-scan]').onchange = e => {
+    const f = e.target.files[0]; e.target.value = ''; if (!f) return;
+    const u = URL.createObjectURL(f), img = new Image();
+    img.onload = () => {
+      let res = null;
+      for (const max of [1600, 1000, 700]) { const s = Math.min(1, max / Math.max(img.naturalWidth, img.naturalHeight)); cv.width = Math.round(img.naturalWidth * s); cv.height = Math.round(img.naturalHeight * s); cx.drawImage(img, 0, 0, cv.width, cv.height); res = decodeImageData(cx.getImageData(0, 0, cv.width, cv.height), cv.width, cv.height); if (res) break; }
+      URL.revokeObjectURL(u);
+      if (res) found(res.data); else msg('Nie znaleziono kodu na zdjęciu – spróbuj bliżej i ostrzej');
+    };
+    img.src = u;
+  };
+  const tick = async () => {
+    if (!alive) return;
+    try {
+      if (video.readyState >= 2 && video.videoWidth) {
+        let text = null;
+        if (det) { const codes = await det.detect(video); if (codes.length) text = codes[0].rawValue; }
+        else { const vw = video.videoWidth, vh = video.videoHeight, s = Math.min(1, 720 / Math.max(vw, vh)); cv.width = Math.round(vw * s); cv.height = Math.round(vh * s); cx.drawImage(video, 0, 0, cv.width, cv.height); const r = decodeImageData(cx.getImageData(0, 0, cv.width, cv.height), cv.width, cv.height); if (r) text = r.data; }
+        if (text && found(text)) return;
+      }
+    } catch (e) { det = null; }
+    timer = setTimeout(tick, det ? 120 : 180);
+  };
+  (async () => {
+    try { if ('BarcodeDetector' in window) { const f = await BarcodeDetector.getSupportedFormats(); if (f.includes('qr_code')) det = new BarcodeDetector({formats: ['qr_code']}); } } catch (e) { det = null; }
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) { msg('Aparat niedostępny – użyj „🖼 Ze zdjęcia”'); return; }
+    try {
+      stream = await navigator.mediaDevices.getUserMedia({video: {facingMode: {ideal: 'environment'}, width: {ideal: 1280}, height: {ideal: 720}}, audio: false});
+      if (!alive) { stream.getTracks().forEach(t => t.stop()); return; }
+      video.srcObject = stream; await video.play().catch(() => {}); tick();
+    } catch (e) { msg('Brak dostępu do aparatu – zezwól w ustawieniach albo użyj „🖼 Ze zdjęcia”'); }
+  })();
+}
+
 /* ---------- CHMURA (Firebase Firestore, darmowy plan) ---------- */
 const FB = {key: 'AIzaSyDEjgnIIL8Ss3B7GAVtPqVKhPof9AoJDBw', project: 'przepisy-23622'};
 const FAPI = 'https://firestore.googleapis.com/v1/projects/' + FB.project + '/databases/(default)/documents';
-const lsG = k => { try { return localStorage.getItem(k); } catch (e) { return null; } };
-const lsS = (k, v) => { try { v == null ? localStorage.removeItem(k) : localStorage.setItem(k, v); } catch (e) {} };
 let syncCode = lsG('syncCode') || '', syncState = '', syncTime = 0, syncing = false, syncAgain = false, snap = {}, snapLoaded = false, syncT;
 const SYNC_KEYS = KEYS;
 function newCode() { const a = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789', r = crypto.getRandomValues(new Uint8Array(12)); let c = ''; r.forEach((b, i) => { c += a[b % a.length]; if (i % 4 === 3 && i < 11) c += '-'; }); return 'DRK-' + c; }
@@ -740,7 +909,7 @@ const VIEWS = {
     const filKg = S.filaments.reduce((a, f) => a + filTotal(f), 0), sh = shortages();
     const printing = sortPlans(S.plans.filter(p => p.status === 'printing')), todo = sortPlans(S.plans.filter(p => p.status === 'todo'));
     return `<h1>🖨 Moja Drukarnia${syncCode ? `<span class="sp"></span><span class="meta" id="syncst" style="font-size:13px;font-weight:400" data-a="tab" data-v="more">${esc(syncState || '☁️')}</span>` : ''}</h1>
-    <div class="qa"><button class="btn pri" data-a="newPlan">➕ Plan druku</button><button class="btn" data-a="newSale">💰 Sprzedaż</button><button class="btn" data-a="newNote">📝 Notatka</button><button class="btn" data-a="newDraw">✏️ Odręczna</button></div>
+    <div class="qa"><button class="btn pri" data-a="newPlan">➕ Plan druku</button><button class="btn" data-a="scan">📷 Skanuj QR</button><button class="btn" data-a="newSale">💰 Sprzedaż</button><button class="btn" data-a="newNote">📝 Notatka</button><button class="btn" data-a="newDraw">✏️ Odręczna</button></div>
     <div class="stats">
       <div class="stat click" data-a="go" data-t="plans" data-v="printing"><div class="v">${printing.length}</div><div class="l">🖨 Drukuje się</div></div>
       <div class="stat click" data-a="go" data-t="plans" data-v="todo"><div class="v">${todo.length}</div><div class="l">🕒 W kolejce</div></div>
@@ -788,7 +957,7 @@ const VIEWS = {
     head() {
       const sh = shortages().length;
       const btn = {fil: ['newFil', '➕ Filament'], part: ['newPart', '➕ Część'], prod: ['newProd', '➕ Produkt'], sales: ['newSale', '➕ Sprzedaż'], short: ['shareShort', '📤 Wyślij listę']}[sub.stock];
-      return `<h1>📦 Magazyn<span class="sp"></span><button class="btn pri" data-a="${btn[0]}">${btn[1]}</button></h1><div class="chips">${chip('fil', '🧵 Filamenty', S.filaments.length)}${chip('part', '🔩 Części', S.parts.length)}${chip('prod', '🎁 Produkty', S.products.length)}${chip('short', '⚠️ Braki', sh)}${chip('sales', '💰 Sprzedaż')}</div>${['fil', 'part', 'prod', 'sales'].includes(sub.stock) ? searchBox('Szukaj') : ''}`;
+      return `<h1>📦 Magazyn<span class="sp"></span><button class="btn" data-a="scan">📷 Skanuj</button><button class="btn" data-a="labels">🏷 Etykiety</button><button class="btn pri" data-a="${btn[0]}">${btn[1]}</button></h1><div class="chips">${chip('fil', '🧵 Filamenty', S.filaments.length)}${chip('part', '🔩 Części', S.parts.length)}${chip('prod', '🎁 Produkty', S.products.length)}${chip('short', '⚠️ Braki', sh)}${chip('sales', '💰 Sprzedaż')}</div>${['fil', 'part', 'prod', 'sales'].includes(sub.stock) ? searchBox('Szukaj') : ''}`;
     },
     list() {
       if (sub.stock === 'fil') {
@@ -863,6 +1032,7 @@ function renderNav() { const n = shortages().length; $('nav').innerHTML = TABS.m
 function render() {
   renderNav(); const v = VIEWS[tab];
   $('main').innerHTML = v.head() + (v.list ? `<div id="list">${v.list()}</div>` : '');
+  stack.forEach(x => x._refresh && x._refresh());
 }
 function setTab(t, s) { tab = t; query = ''; if (s) sub[t] = s; render(); $('main').scrollTop = 0; }
 
@@ -895,13 +1065,16 @@ const A = {
   newNote: () => editNote(), newDraw: () => openDraw(),
   openNote: el => { const n = find('notes', el.dataset.id); if (n.type === 'draw') openDraw(n); else editNote(n); },
   backup,
+  label: el => openLabel(el.dataset.k, el.dataset.id),
+  labels: () => openLabels(),
+  scan: () => { stack.slice().forEach(x => { if (x._item) closeSheet(x); }); openScanner(); },
   syncNow: () => { setSyncState('☁️ Synchronizacja…'); doSync(); },
   cloudNew: () => confirmBox('Utworzyć chmurę i wysłać do niej dane z tego urządzenia?', () => connectCode(newCode(), true), 'Utwórz'),
   cloudJoin: () => openForm({title: 'Połącz z chmurą', saveLabel: 'Połącz', fields: [{k: 'code', label: 'Kod chmury z drugiego urządzenia', req: true, ph: 'DRK-XXXX-XXXX-XXXX'}, {type: 'hint', html: 'Dane z tego urządzenia połączą się z danymi w chmurze (nic nie zginie).'}], value: {}, onSave: o => { const c = cleanCode(o.code); if (c.length < 10) { toast('Za krótki kod'); return false; } connectCode(c, false); }}),
   shareCode: () => { const t = 'Kod chmury Moja Drukarnia: ' + syncCode; if (AND && AND.shareText) AND.shareText(t); else if (navigator.clipboard) { navigator.clipboard.writeText(syncCode); toast('Skopiowano kod'); } },
   disconnect
 };
-function refresh() { renderNav(); const l = $('list'); if (l) l.innerHTML = VIEWS[tab].list(); else render(); }
+function refresh() { renderNav(); const l = $('list'); if (l) l.innerHTML = VIEWS[tab].list(); else render(); stack.forEach(x => x._refresh && x._refresh()); }
 
 /* ---------- przeciąganie kart na tablicy ---------- */
 let drag = null, lp = null, noClickUntil = 0;

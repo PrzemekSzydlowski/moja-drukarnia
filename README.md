@@ -6,6 +6,7 @@ Planer i magazyn do druku 3D (Bambu Lab A1 i nie tylko):
 - **Magazyn** – filamenty (gramy, szpule w zapasie, AMS), części (dysze, magnesy, śruby, opakowania),
   produkty do sprzedaży, **braki** (lista do kupienia / dodrukowania) i **sprzedaż** z podsumowaniem miesięcy
 - **Notatki** – tekstowe i **odręczne rysikiem** (nacisk rysika, gumka, linie/kratka, palec nie rysuje)
+- **Kody QR** – etykiety do druku (A4, 3 rozmiary) dla filamentów, części i produktów; skaner w aplikacji pokazuje, co to jest
 - **Chmura** (darmowy Firebase) – te same dane na tablecie i telefonie, działa też bez internetu
 - **Kopia zapasowa** do pliku
 
@@ -28,3 +29,7 @@ wklej zawartość tego pliku z paczki, **Commit changes**.
 - Dodatkowo co jakiś czas rób **Zapisz kopię** do pliku.
 - Nowe wersje instalują się jako aktualizacja (stały klucz w `app/debug.keystore`) – dane zostają.
 - Android 8.0 lub nowszy.
+
+## Biblioteki
+- `lib/qrcode.js` – QR Code Generator, Kazuhiko Arase (licencja MIT)
+- `lib/jsQR.js` – jsQR, Cosmo Wolfe (licencja Apache 2.0)

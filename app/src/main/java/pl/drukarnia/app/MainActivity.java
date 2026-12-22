@@ -1,6 +1,11 @@
 package pl.drukarnia.app;
 
+import android.Manifest;
 import android.app.Activity;
+import android.content.pm.PackageManager;
+import android.print.PrintAttributes;
+import android.print.PrintManager;
+import android.webkit.PermissionRequest;
 import android.content.ActivityNotFoundException;
 import android.content.Intent;
 import android.net.Uri;
@@ -21,6 +26,9 @@ public class MainActivity extends Activity {
 
     private static final int REQ_FILE = 1;
     private static final int REQ_BACKUP = 2;
+    private static final int REQ_CAMERA = 3;
+    private PermissionRequest pendingCam = null;
+    private WebView printView = null;
 
     private WebView web;
     private ValueCallback<Uri[]> fileCallback;
@@ -64,6 +72,22 @@ public class MainActivity extends Activity {
         });
 
         web.setWebChromeClient(new WebChromeClient() {
+            /** Aparat dla skanera kodów QR */
+            @Override
+            public void onPermissionRequest(final PermissionRequest request) {
+                runOnUiThread(() -> {
+                    boolean wantsCam = false;
+                    for (String r : request.getResources()) if (PermissionRequest.RESOURCE_VIDEO_CAPTURE.equals(r)) wantsCam = true;
+                    if (!wantsCam) { request.deny(); return; }
+                    if (checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) {
+                        request.grant(new String[]{PermissionRequest.RESOURCE_VIDEO_CAPTURE});
+                    } else {
+                        pendingCam = request;
+                        requestPermissions(new String[]{Manifest.permission.CAMERA}, REQ_CAMERA);
+                    }
+                });
+            }
+
             @Override
             public boolean onShowFileChooser(WebView view, ValueCallback<Uri[]> callback,
                                              FileChooserParams params) {
@@ -138,6 +162,35 @@ public class MainActivity extends Activity {
     }
 
     @Override
+    public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] results) {
+        super.onRequestPermissionsResult(requestCode, permissions, results);
+        if (requestCode == REQ_CAMERA && pendingCam != null) {
+            if (results.length > 0 && results[0] == PackageManager.PERMISSION_GRANTED)
+                pendingCam.grant(new String[]{PermissionRequest.RESOURCE_VIDEO_CAPTURE});
+            else pendingCam.deny();
+            pendingCam = null;
+        }
+    }
+
+    /** Drukowanie etykiet przez systemowy podgląd wydruku (drukarka albo PDF) */
+    private void printHtml(String html, String job) {
+        printView = new WebView(this);
+        printView.getSettings().setAllowFileAccess(true);
+        printView.setWebViewClient(new WebViewClient() {
+            @Override
+            public void onPageFinished(WebView view, String url) {
+                PrintManager pm = (PrintManager) getSystemService(PRINT_SERVICE);
+                PrintAttributes attrs = new PrintAttributes.Builder()
+                        .setMediaSize(PrintAttributes.MediaSize.ISO_A4)
+                        .setMinMargins(PrintAttributes.Margins.NO_MARGINS)
+                        .build();
+                pm.print(job, view.createPrintDocumentAdapter(job), attrs);
+            }
+        });
+        printView.loadDataWithBaseURL("file:///android_asset/", html, "text/html", "UTF-8", null);
+    }
+
+    @Override
     @SuppressWarnings("deprecation")
     public void onBackPressed() {
         web.evaluateJavascript("window.goBack ? window.goBack() : false", value -> {
@@ -174,6 +227,11 @@ public class MainActivity extends Activity {
                     Toast.makeText(MainActivity.this, "Nie można zapisać pliku", Toast.LENGTH_SHORT).show();
                 }
             });
+        }
+
+        @JavascriptInterface
+        public void printHtml(String html, String job) {
+            runOnUiThread(() -> MainActivity.this.printHtml(html, job == null || job.isEmpty() ? "Etykiety" : job));
         }
 
         @JavascriptInterface
